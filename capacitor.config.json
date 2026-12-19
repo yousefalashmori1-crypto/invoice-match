@@ -1,0 +1,6 @@
+{
+  "appId": "com.hawaa.invoicematch",
+  "appName": "مطابقة الفواتير",
+  "webDir": "www",
+  "plugins": { "CapacitorHttp": { "enabled": false } }
+}
