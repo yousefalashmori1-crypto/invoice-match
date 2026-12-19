@@ -1,0 +1,62 @@
+name: Build Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Prepare www
+        run: mkdir -p www && cp index.html www/
+      - run: npm install
+      - run: npx cap add android
+      - name: Patch manifest and icons
+        run: |
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          add = ""
+          for perm in ["android.permission.CAMERA", "android.permission.VIBRATE"]:
+              if perm not in s:
+                  add += '<uses-permission android:name="%s" />\n    ' % perm
+          if "android.hardware.camera" not in s:
+              add += '<uses-feature android:name="android.hardware.camera" android:required="false" />\n    '
+          s = s.replace("<application", add + "<application", 1)
+          if "com.google.mlkit.vision.DEPENDENCIES" not in s:
+              s = s.replace("</application>", '<meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui"/>\n    </application>', 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          sed -i 's/minSdkVersion = .*/minSdkVersion = 23/' android/variables.gradle
+          for d in mipmap-mdpi:48 mipmap-hdpi:72 mipmap-xhdpi:96 mipmap-xxhdpi:144 mipmap-xxxhdpi:192; do
+            n=${d%%:*}; sz=${d##*:}
+            python3 -c "from PIL import Image; im=Image.open('icon-512.png').resize(($sz,$sz)); [im.save('android/app/src/main/res/$n/'+f) for f in ('ic_launcher.png','ic_launcher_round.png','ic_launcher_foreground.png')]" || true
+          done
+          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+      - run: npx cap sync android
+      - name: Restore signing key cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: invoice-debug-keystore-v1
+      - name: Build APK
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 12000 -dname "CN=Android Debug,O=Android,C=US"
+          cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk invoice-match.apk
+          gh release create "apk-${{ github.run_number }}" invoice-match.apk --title "Android ${{ github.run_number }}" --notes "تطبيق مطابقة الفواتير للأندرويد" 

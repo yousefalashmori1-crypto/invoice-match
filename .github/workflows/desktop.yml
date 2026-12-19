@@ -1,0 +1,42 @@
+name: Build Windows App
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Prepare desktop app
+        run: |
+          mkdir -p desk && cp index.html icon-512.png desk/
+          cat > desk/package.json <<'JSON'
+          { "name": "invoice-match-desktop", "version": "1.0.0", "main": "main.js", "productName": "InvoiceMatch", "author": "invoice", "description": "Invoice match" }
+          JSON
+          cat > desk/main.js <<'JS'
+          const { app, BrowserWindow, session } = require("electron");
+          const path = require("path");
+          function create() {
+            session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(perm === "media" || perm === "clipboard-sanitized-write"));
+            session.defaultSession.setPermissionCheckHandler(() => true);
+            const win = new BrowserWindow({ width: 1200, height: 850, title: "مطابقة الفواتير", autoHideMenuBar: true, icon: path.join(__dirname, "icon-512.png") });
+            win.loadFile(path.join(__dirname, "index.html"));
+          }
+          app.whenReady().then(create);
+          app.on("window-all-closed", () => app.quit());
+          JS
+      - name: Package
+        run: |
+          npx --yes @electron/packager@18 desk InvoiceMatch --electron-version=31.7.7 --platform=win32 --arch=x64 --out=out --overwrite
+          cd out && zip -r ../invoice-match-windows.zip InvoiceMatch-win32-x64
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "win-${{ github.run_number }}" invoice-match-windows.zip --title "Windows ${{ github.run_number }}" --notes "مطابقة الفواتير لويندوز - فكي الضغط وشغلي InvoiceMatch.exe"
